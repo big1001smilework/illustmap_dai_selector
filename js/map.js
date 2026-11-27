@@ -14,7 +14,8 @@
 
   M.unit = (W, H) => Math.max(W, H) / 400;
   M.group = (k) => (k === 'srect' || k === 'sellipse' || k === 'spoly' ? 'shape' : k);
-  M.textFactor = (s) => (s === 'S' ? 7 : s === 'L' ? 12 : s === 'XL' ? 16 : 9);
+  // 文字の大きさ：XS 小 / S 中 / M 大（v1.0 までの L・XL もそのまま表示する）
+  M.textFactor = (s) => (s === 'XS' ? 5.5 : s === 'S' ? 7 : s === 'L' ? 12 : s === 'XL' ? 16 : 9);
   M.resizable = (s) => !!s && (s.Kind === 'rect' || s.Kind === 'srect' || s.Kind === 'sellipse' || s.Kind === 'stamp');
   M.hasTail = (s) => !!s && s.Kind === 'text' && (s.Frame === 'bubble' || s.Frame === 'cute');
   M.numSize = (U) => U * 16.5;
@@ -137,27 +138,40 @@
     return { x, y, w: bw, h: bh };
   }
 
+  /** 手書きの線の太さ（細＝v1.0 までの太さ） */
+  M.penWidth = (s, U) => U * (s.Weight === '2' ? 2.2 : s.Weight === '3' ? 3.2 : 1.4);
+  /** 図形の外枠の太さ（細＝v1.0 までの「細い」）。太さ未指定は v1.0 までの見た目 */
+  M.figureWidth = (s, U) => (s.Weight === '1' ? U : s.Weight === '2' ? U * 1.6 : s.Weight === '3' ? U * 2.4 : s.Outline === 'thinner' ? U * 0.5 : U);
+
   function drawFigure(ctx, s, U) {
     const p = s.Points;
     if (p.length < 4) return null;
     const col = colorOf(s.Color);
-    ctx.lineWidth = s.Outline === 'thinner' ? U * 0.5 : U * 1.0;
+    const t = M.figureWidth(s, U);
+    const open = s.Kind === 'spoly' && s.Open;
+    ctx.lineWidth = t;
     ctx.strokeStyle = col;
     ctx.fillStyle = rgba(col, 0.2);
     ctx.lineJoin = 'round';
+    if (open) ctx.lineCap = 'round';
+    // 破線は線の太さの倍数（PC版と同じ比率）
+    if (s.Dash) ctx.setLineDash([t * 4, t * 2.5]);
     let r;
     if (s.Kind === 'spoly') {
       ctx.beginPath();
       for (let i = 0; i + 1 < p.length; i += 2) (i ? ctx.lineTo : ctx.moveTo).call(ctx, p[i], p[i + 1]);
-      ctx.closePath();
+      if (!open) ctx.closePath();
       r = ptsBounds(p);
     } else {
       r = M.rectOf(p);
       if (s.Kind === 'sellipse') ellipse(ctx, r.x, r.y, r.w, r.h);
       else roundRect(ctx, r.x, r.y, r.w, r.h, U);
     }
-    ctx.fill();
+    // 閉じていないペンの線と「塗らない」は塗りなし
+    if (!open && !s.NoFill) ctx.fill();
     ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineCap = 'butt';
     return r;
   }
 
@@ -223,7 +237,7 @@
       }
       case 'pen': {
         if (p.length < 4) return null;
-        ctx.strokeStyle = colorOf(s.Color); ctx.lineWidth = U * 1.4; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+        ctx.strokeStyle = colorOf(s.Color); ctx.lineWidth = M.penWidth(s, U); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
         ctx.beginPath();
         for (let i = 0; i + 1 < p.length; i += 2) (i ? ctx.lineTo : ctx.moveTo).call(ctx, p[i], p[i + 1]);
         ctx.stroke();
@@ -326,7 +340,7 @@
       const s = P.Shapes[i], r = bounds.get(s);
       if (!r) continue;
       let hit = false;
-      if (s.Kind === 'arrow' || s.Kind === 'pen') {
+      if (s.Kind === 'arrow' || s.Kind === 'pen' || (s.Kind === 'spoly' && s.Open)) {
         const p = s.Points;
         for (let k = 0; k + 3 < p.length; k += 2) if (segDist(x, y, p[k], p[k + 1], p[k + 2], p[k + 3]) <= tol) { hit = true; break; }
       } else hit = x >= r.x - tol && x <= r.x + r.w + tol && y >= r.y - tol && y <= r.y + r.h + tol;

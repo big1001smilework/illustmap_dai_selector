@@ -12,6 +12,11 @@
   const F = () => IM.M.FONT;
   R.PW = PW; R.PH = PH;
   R.Notice = 'トーン＆マナーおよびイラストで描く施設は、ご確認・確定後の変更をお受けできません。あらかじめご了承ください。';
+  // お客さまに伝える一文（赤の太字）
+  const MSG_RED = '#D40000';
+  R.Msg1 = 'このトーン＆マナーで、イラストマップを制作します。';
+  R.Msg2Area = '赤枠内の範囲でイラストマップを制作します。';
+  R.Msg2Fac = '下記をイラスト化します。';
   R.LikeOptions = ['色味', 'タッチ', '人物', '文字・ラベル', '全体の雰囲気'];
 
   function font(size, bold) { return (bold ? 'bold ' : '') + size + 'px ' + F(); }
@@ -100,6 +105,10 @@
     ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, bw, 23, 10) : ctx.rect(x, y, bw, 23); ctx.fill();
     text(ctx, '決定したトンマナ', x + 12, y + 4, 12, { bold: true, color: '#FFFFFF' });
     y += 23 + 10;
+    // 決定したトンマナ（12）より大きく、1行に収まる大きさ（最大20。幅が足りなければ縮める）
+    ctx.font = font(20, true);
+    const m1 = Math.min(20, 20 * colR / Math.max(1, ctx.measureText(R.Msg1).width));
+    y = text(ctx, R.Msg1, x, y, m1, { bold: true, color: MSG_RED }) + 6;
     y = text(ctx, s.Id, x, y, 26, { bold: true });
     y = text(ctx, '元ファイル：' + (s.FileName || ''), x, y, 11, { color: SUB, maxW: colR });
 
@@ -146,7 +155,7 @@
     if (showArea) {
       const lw = (W - 18) * 1.35 / 2.35;
       rx = 44 + lw + 18; rw = W - 18 - lw;
-      const y0 = text(ctx, '制作範囲', 44, top, 14, { bold: true }) + 6;
+      const y0 = headMsg(ctx, '制作範囲', R.Msg2Area, 44, top, lw, 14) + 6;
       const a = await R.mapAssets(rec);
       const iw = a.area ? a.area.naturalWidth : 1200, ih = a.area ? a.area.naturalHeight : 800;
       const boxW = lw, boxH = BOTTOM - y0;
@@ -162,16 +171,26 @@
     }
     let y = top;
     if (showFac) {
-      if (named(P.Facilities)) y = pinList(ctx, rx, y, rw, '描く施設', P.Facilities, false, P.ShowFacilityNumbers);
+      if (named(P.Facilities)) y = pinList(ctx, rx, y, rw, 'イラストで描く施設', P.Facilities, false, P.ShowFacilityNumbers);
       if (named(P.Plots)) y = pinList(ctx, rx, y + 12, rw, 'プロット（イラストでは描かず、●と施設名を表記）', P.Plots, true, P.ShowPlotNumbers);
     }
     if (!showArea && !showFac) text(ctx, '範囲選び・施設選びは今回スキップしました。', rx, y, 13, { color: SUB });
     return canvas;
   };
 
+  /** 見出しと、その横に赤太字の一文（同じ大きさ。入りきらなければ一文を次の行へ）。戻り値は次の行の上端 */
+  function headMsg(ctx, head, msg, x, y, w, size) {
+    ctx.font = font(size, true);
+    const hw = ctx.measureText(head).width + 12, mw = ctx.measureText(msg).width;
+    const end = text(ctx, head, x, y, size, { bold: true });
+    if (hw + mw <= w) { text(ctx, msg, x + hw, y, size, { bold: true, color: MSG_RED }); return end; }
+    return text(ctx, msg, x, end, size, { bold: true, color: MSG_RED, maxW: w });
+  }
+
   function pinList(ctx, x, y, w, title, items, plot, showNumbers) {
     const count = items.filter((f) => f.Name && f.Name.trim()).length;
-    y = text(ctx, title + '（' + count + '件）', x, y, plot ? 12 : 14, { bold: true, maxW: w });
+    y = plot ? text(ctx, title + '（' + count + '件）', x, y, 12, { bold: true, maxW: w })
+      : headMsg(ctx, title + '（' + count + '件）', R.Msg2Fac, x, y, w, 14);
     const d = plot ? 16.5 : 33, col = plot ? 24 : 42;
     items.forEach((f, i) => {
       if (!f.Name || !f.Name.trim() || y > BOTTOM - 20) return;

@@ -14,7 +14,8 @@
   const GROUP_NAMES = [['rect', '範囲の枠'], ['pin', '物件ピン'], ['arrow', '矢印'], ['pen', '手書き'], ['text', '文字'], ['shape', '図形'], ['stamp', 'スタンプ']];
 
   // 道具と見た目（画面を出し直しても覚えておく）
-  const T = { tool: 'move', color: M.Palette[0], outline: 'thin', size: 'M', frame: 'box', stamp: null };
+  const T = { tool: 'move', color: M.Palette[0], penWeight: '1', straight: false, figWeight: '1', dash: false, noFill: false, size: 'S', frame: 'box', stamp: null };
+  const WEIGHTS = [['1', '細'], ['2', '中'], ['3', '太']];
 
   /** 範囲図の編集部品。mode = 'area' | 'facility' */
   function Editor(rec, mode, onChange) {
@@ -202,7 +203,8 @@
       showGroup(tool);
       const d = shape({ Kind: tool, Points: [x, y, x, y] });
       if (tool === 'pen' || tool === 'srect' || tool === 'sellipse') d.Color = T.color;
-      if (tool === 'srect' || tool === 'sellipse') d.Outline = T.outline;
+      if (tool === 'pen') d.Weight = T.penWeight;
+      if (tool === 'srect' || tool === 'sellipse') { d.Weight = T.figWeight; d.Dash = T.dash; d.NoFill = T.noFill; }
       op = { kind: 'draw', shape: d, before: snap() };
       P.Shapes.push(d);
       self.draw();
@@ -243,22 +245,24 @@
     }
 
     function downPoly(x, y) {
-      if (!poly) { showGroup('shape'); poly = { pts: [x, y], color: T.color, outline: T.outline }; if (onChange) onChange(); self.draw(); return; }
+      if (!poly) { showGroup('shape'); poly = { pts: [x, y], color: T.color, weight: T.figWeight, dash: T.dash, noFill: T.noFill }; if (onChange) onChange(); self.draw(); return; }
       const n = poly.pts.length / 2;
       const near = Math.hypot(x - poly.pts[0], y - poly.pts[1]) <= Math.max(Uu * 6, 22 / s);
-      if (n >= 3 && near) { self.closePoly(); return; }
+      if (n >= 3 && near) { self.finishPoly(false); return; }
       poly.pts.push(x, y);
       self.draw();
+      if (onChange) onChange(); // 「完成」ボタンを押せるようにする
     }
-    this.closePoly = function () {
+    /** ペン図形を完成させる。open なら閉じずに線のまま（2点以上）。閉じるなら3点以上 */
+    this.finishPoly = function (open) {
       if (!poly) return;
-      if (poly.pts.length >= 6) {
-        self.push();
-        P.Shapes.push(shape({ Kind: 'spoly', Points: poly.pts.slice(), Color: poly.color, Outline: poly.outline }));
-      }
+      if (poly.pts.length < (open ? 4 : 6)) { U.toast(open ? '点を2つ以上打ってください' : '点を3つ以上打ってください'); return; }
+      self.push();
+      P.Shapes.push(shape({ Kind: 'spoly', Points: poly.pts.slice(), Color: poly.color, Weight: poly.weight, Dash: poly.dash, NoFill: open ? false : poly.noFill, Open: open }));
       poly = null;
       changed();
     };
+    this.polyCount = () => (poly ? poly.pts.length / 2 : 0);
     this.cancelPoly = function () { poly = null; self.draw(); if (onChange) onChange(); };
     this.polyActive = () => !!poly;
 
@@ -267,7 +271,10 @@
       if (op.kind === 'pan') { ox = op.ox0 + c[0] - op.c0[0]; oy = op.oy0 + c[1] - op.c0[1]; self.draw(); return; }
       if (op.kind === 'draw') {
         const d = op.shape;
-        if (d.Kind === 'pen') {
+        if (d.Kind === 'pen' && T.straight) {
+          // まっすぐな線：始点と今の位置の2点だけ
+          d.Points = [d.Points[0], d.Points[1], x, y];
+        } else if (d.Kind === 'pen') {
           const n = d.Points.length;
           const dx = x - d.Points[n - 2], dy = y - d.Points[n - 1];
           if (dx * dx + dy * dy < Uu * Uu) return;
@@ -307,7 +314,7 @@
       if (o.kind === 'draw') {
         const d = o.shape;
         const w = Math.abs(d.Points[2] - d.Points[0]), hh = Math.abs(d.Points[3] - d.Points[1]);
-        const tiny = d.Kind === 'pen' ? d.Points.length < 6 : (w < Uu * 3 && hh < Uu * 3);
+        const tiny = d.Kind === 'pen' && d.Points.length > 4 ? false : (w < Uu * 3 && hh < Uu * 3);
         if (tiny) { P.Shapes = P.Shapes.filter((q) => q !== d); self.draw(); return; }
         self.push(o.before);
         return changed();
@@ -331,7 +338,7 @@
       if (P.HiddenKinds.includes(g)) { P.HiddenKinds = P.HiddenKinds.filter((x) => x !== g); if (onChange) onChange(); }
     }
     function shape(o) {
-      return Object.assign({ Kind: '', Points: [], Text: null, Color: null, Outline: null, Size: null, Frame: null, TailX: null, TailY: null, Stamp: null, W: 0, H: 0, Flip: false }, o);
+      return Object.assign({ Kind: '', Points: [], Text: null, Color: null, Outline: null, Weight: null, NoFill: false, Dash: false, Open: false, Size: null, Frame: null, TailX: null, TailY: null, Stamp: null, W: 0, H: 0, Flip: false }, o);
     }
 
     this.deleteSelected = function () {
@@ -444,15 +451,27 @@
       const kind = T.tool === 'move' && sel ? sel.Kind : T.tool;
       const parts = [];
       if (['pen', 'srect', 'sellipse', 'spoly', 'text'].includes(kind)) parts.push(h('div', { class: 'opt' }, h('div', { class: 'sub', text: '色' }), colorRow()));
-      if (['srect', 'sellipse', 'spoly'].includes(kind)) parts.push(choice('外枠', [['thin', '細い'], ['thinner', 'とても細い']], sel && T.tool === 'move' ? (sel.Outline || 'thin') : T.outline, (v) => { T.outline = v; applySel('Outline', v, ['srect', 'sellipse', 'spoly']); buildOpts(); }));
+      const editing = sel && T.tool === 'move';
+      if (kind === 'pen') {
+        parts.push(choice('太さ', WEIGHTS, editing ? (sel.Weight || '1') : T.penWeight, (v) => { if (editing) applySel('Weight', v, ['pen']); else T.penWeight = v; buildOpts(); }));
+        if (!editing) parts.push(choice('線の形', [['free', '自由'], ['straight', 'まっすぐ']], T.straight ? 'straight' : 'free', (v) => { T.straight = v === 'straight'; buildOpts(); }));
+        if (!editing) parts.push(h('p', { class: 'sub', text: T.straight ? 'なぞった始点と終点を、まっすぐな線で結びます' : 'なぞって線を描きます' }));
+      }
+      const FIG = ['srect', 'sellipse', 'spoly'];
+      if (FIG.includes(kind)) {
+        parts.push(choice('太さ', WEIGHTS, editing ? (sel.Weight || '1') : T.figWeight, (v) => { if (editing) applySel('Weight', v, FIG); else T.figWeight = v; buildOpts(); }));
+        parts.push(choice('外枠', [['solid', '実線'], ['dash', '破線']], (editing ? sel.Dash : T.dash) ? 'dash' : 'solid', (v) => { if (editing) applySel('Dash', v === 'dash', FIG); else T.dash = v === 'dash'; buildOpts(); }));
+        // 閉じていないペンの線には塗りがない
+        if (!(editing && sel.Kind === 'spoly' && sel.Open)) parts.push(choice('内側', [['fill', '塗る'], ['none', '塗らない']], (editing ? sel.NoFill : T.noFill) ? 'none' : 'fill', (v) => { if (editing) applySel('NoFill', v === 'none', FIG); else T.noFill = v === 'none'; buildOpts(); }));
+      }
       if (kind === 'text') {
-        parts.push(choice('文字の大きさ', [['S', '小'], ['M', '中'], ['L', '大'], ['XL', '特大']], sel && T.tool === 'move' ? (sel.Size || 'M') : T.size, (v) => { T.size = v; applySel('Size', v, ['text']); buildOpts(); }));
+        parts.push(choice('文字の大きさ', [['XS', '小'], ['S', '中'], ['M', '大']], sel && T.tool === 'move' ? (sel.Size || 'M') : T.size, (v) => { T.size = v; applySel('Size', v, ['text']); buildOpts(); }));
         parts.push(choice('枠', [['none', 'なし'], ['box', '四角'], ['bubble', '吹き出し定番'], ['cute', '吹き出しカワイイ']], sel && T.tool === 'move' ? (sel.Frame || 'box') : T.frame, (v) => { T.frame = v; applySel('Frame', v, ['text']); buildOpts(); }));
         if (sel && T.tool === 'move') parts.push(btn('文字を直す', () => ed.editText(sel)));
       }
       if (T.tool === 'spoly') {
-        parts.push(h('p', { class: 'sub', text: 'タップで点を打ち、最初の点をタップすると完成（点は3つ以上）' }));
-        if (ed.polyActive()) parts.push(h('div', { class: 'line' }, btn('完成', () => ed.closePoly(), 'primary'), btn('やめる', () => ed.cancelPoly())));
+        parts.push(h('p', { class: 'sub', text: 'タップで点を打ちます。最初の点をタップすると囲んだ図形で完成。「完成」を押すと、囲まずに線のまま完成します' }));
+        if (ed.polyActive()) parts.push(h('div', { class: 'line' }, btn('完成', () => ed.finishPoly(true), 'primary'), btn('やめる', () => ed.cancelPoly())));
       }
       if (T.tool === 'stamp' || (sel && sel.Kind === 'stamp')) {
         if (T.tool === 'stamp') {

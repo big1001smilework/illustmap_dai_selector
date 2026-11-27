@@ -4,6 +4,7 @@
  */
 'use strict';
 window.IM = window.IM || {};
+window.IM.VERSION = '1.1.0';
 
 (function (IM) {
   const U = {};
